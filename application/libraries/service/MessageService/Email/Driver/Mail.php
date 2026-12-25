@@ -1,36 +1,23 @@
 <?php
 namespace service\MessageService\Email\Driver;
 
-use service\Utility\Logger;
-use service\Utility\Command;
+use service\MessageService\Email\EmailSender;
 
 class Mail {
     static function send (string $to, string $title, string $body)
     {
-        Logger::Log(
-            'Sent!, to=' . $to . ', subject=' . $title . ', body: ' . $body,
-            Logger::SCOPE_EMAIL
-        );
+        if (!EmailSender::validAddress($to) || !EmailSender::validAddress(YAML_EMAIL_FROM)
+            || preg_match('/[\r\n\x00]/', $title . YAML_EMAIL_NAME)) {
+            return FALSE;
+        }
 
-        $from = YAML_EMAIL_NAME . '<' . YAML_EMAIL_FROM . '>';
-
-        // $result = exec("export LANG=en_US.UTF-8 && echo -e '{$body}' | mail -r '{$from}' -s '{$title}' '{$to}' > /dev/null &");
-
-        $result = [];
-        Command::run([
-            'echo', '-e', Command::wrapArgument($body), '|',
-            'mail', '-r', Command::wrapArgument($from),
-            '-s', Command::wrapArgument($title), Command::wrapArgument($to),
-            '> /dev/null &'
-        ], $result);
-
-        $result = implode('', $result);
-
-        Logger::Log(
-            'from:' . $from . ' Sent result:' .  json_encode($result),
-            Logger::SCOPE_EMAIL
-        );
-
-        return true;
+        // Keep addresses out of command-line arguments and verification codes out of logs.
+        $from = '=?UTF-8?B?' . base64_encode(YAML_EMAIL_NAME) . '?= <' . YAML_EMAIL_FROM . '>';
+        $subject = '=?UTF-8?B?' . base64_encode($title) . '?=';
+        return mail($to, $subject, $body, [
+            'From' => $from,
+            'MIME-Version' => '1.0',
+            'Content-Type' => 'text/plain; charset=UTF-8',
+        ]);
     }
 }

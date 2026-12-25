@@ -60,3 +60,4 @@ $lang['user_js_register_failed'] = 'registration failed';
 $lang['user_js_register_success'] = 'registration success';
 $lang['user_js_2fa_retrieval_link_expired'] = 'The verification link has expired, please log in again';
 $lang['user_js_2fa_verify_fail'] = 'Verification code error';
+$lang['user_js_code_verify_error'] = 'Invalid or expired code, or too many attempts. Please request a new code later.';

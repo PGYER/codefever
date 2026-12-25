@@ -5,16 +5,19 @@ require_once APPPATH . '/libraries/Captcha.php';
 
 use service\Utility\UUID;
 use service\Utility\Helper;
-use service\Utility\TOTP;
+use service\Utility\EmailCode;
 use service\MessageService\Email\EmailSender;
 use service\MessageService\Email\EmailTemplate;
 use service\Utility\GoogleAuthenticator;
 
 class User extends Base
 {
+    protected $emailCodes;
+
     public function __construct()
     {
         parent::__construct();
+        $this->emailCodes = new EmailCode($this->db);
         $this->load->model('User_model', 'userModel');
     }
 
@@ -87,7 +90,7 @@ class User extends Base
             $key = trim($this->input->post('key'));
             $code = trim($this->input->post('code'));
 
-            $uKey = $this->session_get($key);
+            $uKey = preg_match('/\A[0-9a-f]{32}\z/', $key) ? $this->session_get($key) : FALSE;
             if (!$uKey) {
                 return $this->_ajax_message(100, lang('user_js_2fa_retrieval_link_expired'), ['redirect' => '/user/login']);
             }
@@ -144,7 +147,7 @@ class User extends Base
                 return $this->_ajax_message(1, lang('user_form_email_tel'));
             }
 
-            if(preg_match('/^\S+@\S+\.\S+$/', $email)) {
+            if (EmailSender::validAddress($email)) {
                 $result = $this->userModel->getInfoByEmail($email);
                 $insertData['u_email'] = $email;
             } else if (preg_match('/^[0-9]{5,11}$/', $email)) {
@@ -208,7 +211,7 @@ class User extends Base
             if ($mode === 'reset') {
                 $key = trim($this->input->post('key'));
 
-                $uKey = $this->session_get($key);
+                $uKey = preg_match('/\A[0-9a-f]{32}\z/', $key) ? $this->session_get('reset:' . $key) : FALSE;
 
                 if (!$uKey) {
                     return $this->_ajax_message(100, lang('user_js_password_retrieval_link_expired'), ['redirect' => '/user/resetPassword']);
@@ -231,7 +234,7 @@ class User extends Base
                 $result = $this->userModel->updateUser($uKey, $data);
 
                 if ($result) {
-                    $this->session_delete($key);
+                    $this->session_delete('reset:' . $key);
 
                     return $this->_ajax_message(0, lang('user_js_password_retrieval_success'), ['redirect' => '/user/login?email='.$userInfo['u_email']]);
                 }
@@ -248,22 +251,16 @@ class User extends Base
                     return $this->_ajax_message(1, lang('user_form_email_code'));
                 }
 
-                // check email unique
                 $userInfo = $this->userModel->getInfoByEmail($email);
 
-                if (!$userInfo) {
-                    return $this->_ajax_message(4, lang('user_js_account_not_exist'));
+                if (!$userInfo || !$this->emailCodes->consume(
+                    EmailCode::RESET, $userInfo['u_key'], $userInfo['u_email'], $emailCode
+                )) {
+                    return $this->_ajax_message(8, lang('user_js_code_verify_error'));
                 }
 
-                $input = $email;
-                $code = $emailCode;
-
-                if (!TOTP::check($input, $code)) {
-                    return $this->_ajax_message(8, lang('user_js_code_verfiy_error'));
-                }
-                $uKey = $userInfo['u_key'];
-                $key = UUID::getKey();
-                $this->session_set($key, $uKey, 600);
+                $key = bin2hex(random_bytes(16));
+                $this->session_set('reset:' . $key, $userInfo['u_key'], 600);
 
                 return $this->_ajax_message(0, lang('user_js_login_success'), ['redirect' => '/user/resetPassword?mode=reset&key=' . $key]);
             }
@@ -291,23 +288,23 @@ class User extends Base
     public function getResetPasswordCode()
     {
         $email = trim($this->input->post('email'));
-        
-        if(!preg_match('/^\S+@\S+\.\S+$/', $email)) {
-            return $this->_ajax_message(3, lang('user_js_email_error'));
+        if (!EmailSender::validAddress($email)) {
+            return $this->_ajax_message(3, lang('user_form_email_error'));
         }
 
-        // check email unique
+        // Use the stored address even when the database matches a different spelling.
         $userInfo = $this->userModel->getInfoByEmail($email);
-
-        if (!$userInfo) {
-            return $this->_ajax_message(4, lang('user_js_email_not_exist'));
+        if ($userInfo && EmailSender::validAddress($userInfo['u_email'])) {
+            $code = $this->emailCodes->issue(EmailCode::RESET, $userInfo['u_key'], $userInfo['u_email']);
+            if ($code !== FALSE) {
+                EmailSender::send(
+                    $userInfo['u_email'],
+                    '【CodeFever Community】重置密码',
+                    EmailTemplate::verifyCode($code)
+                );
+            }
         }
-
-        EmailSender::send(
-            $email,
-            '【CodeFever Community】重置密码',
-            EmailTemplate::verifyCode(TOTP::generate($email))
-        );
+        // Keep the response identical for unknown accounts and throttled sends.
         return $this->_ajax_message();
     }
 
@@ -319,9 +316,11 @@ class User extends Base
 
     protected function session_get(string $key) 
     {
-        session_start();
+        if (session_status() !== PHP_SESSION_ACTIVE) {
+            session_start();
+        }
         
-        $info = json_decode($_SESSION[$key], true);
+        $info = json_decode($_SESSION[$key] ?? '', true);
         if (!$info) {
             return false;
         }
@@ -339,7 +338,9 @@ class User extends Base
 
     protected function session_set(string $key, string $value, int $expires) 
     {
-        session_start();
+        if (session_status() !== PHP_SESSION_ACTIVE) {
+            session_start();
+        }
 
         $_SESSION[$key] = json_encode([
             'value' => $value,
@@ -352,7 +353,9 @@ class User extends Base
 
     protected function session_delete(string $key) 
     {
-        session_start();
+        if (session_status() !== PHP_SESSION_ACTIVE) {
+            session_start();
+        }
 
         unset($_SESSION[$key]);
 

@@ -1,6 +1,6 @@
 # Standalone security regression tests
 
-Run from the repository root with PHP 7.4+ and Git installed:
+Run from the repository root with Git and PHP 7.4+ including cURL, DOM, OpenSSL and PDO SQLite.
 
 ```sh
 php tests/security/revision_command_test.php
@@ -14,9 +14,16 @@ php tests/security/member_role_permission_test.php
 php tests/security/api_csrf_test.php
 php tests/security/user_output_encoding_test.php
 php tests/security/webhook_target_test.php
+php tests/security/authorized_key_entry_test.php
+php tests/security/cross_repository_command_test.php
+php tests/security/merge_git_arguments_test.php
+php tests/security/object_scope_permission_test.php
+php tests/security/email_code_test.php
+php tests/security/password_reset_mail_test.php
+php tests/security/session_secret_test.php
 ```
 
-These tests use temporary fixtures and do not need a database, application
+These tests use temporary fixtures and do not need a database server, application
 configuration, credentials, or a running CodeFever instance. Each script exits
 with a nonzero status on failure and removes its own fixtures.
 
@@ -174,3 +181,17 @@ checks for merge-request creation, fork-source lookups, protected branch rules,
 and commit emails. API/model methods run with synthetic account and repository
 records. The member role test also verifies duplicate invitations preserve
 direct and inherited roles and removed members can still be invited again.
+
+## Email, sessions and permissions
+
+The email code tests run the conditional updates and one-time deletes in
+memory using SQLite. The adapter translates MySQL's insert-ignore syntax and
+removes the cleanup batch limit. The password reset test drives both steps of
+the controller with a mock mail transport and a temporary PHP session. The
+service PHPUnit test uses the configured test database with the
+`misc/db_email_codes.sql` migration applied.
+
+The session test checks installation-specific secrets, restart stability,
+authenticated cookie round-trips, rejection of tampering and key rotation.
+The object scope test also checks group activity reads, enabling and disabling
+notifications, and previously stored preferences after membership changes.

@@ -62,3 +62,4 @@ $lang['user_js_register_failed'] = '注册失败';
 $lang['user_js_register_success'] = '注册成功';
 $lang['user_js_2fa_retrieval_link_expired'] = '验证链接已失效，请重新登录';
 $lang['user_js_2fa_verify_fail'] = '验证码错误';
+$lang['user_js_code_verify_error'] = '验证码错误、已过期或尝试次数过多，请稍后重新获取。';

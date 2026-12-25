@@ -40,7 +40,7 @@ RUN cp ./misc/codefever-service-template /etc/init.d/codefever
 RUN cd ./application/libraries/composerlib/ && /usr/local/php/bin/php ./composer.phar install
 
 # create symbolic link
-RUN mkdir -p ./env && chmod -R 0777 ./env 
+RUN mkdir -p ./env && chgrp git ./env && chmod 0750 ./env
 RUN ln -s ./env/env.yaml ./env.yaml && ln -s ./env/config.yaml ./config.yaml
 
 # initialize container

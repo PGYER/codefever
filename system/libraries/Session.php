@@ -75,12 +75,6 @@ class CI_Session {
 		// Load the string helper so we can use the strip_slashes() function
 		$this->CI->load->helper('string');
 
-		// Do we need encryption? If so, load the encryption class
-		if ($this->sess_encrypt_cookie == TRUE)
-		{
-			$this->CI->load->library('encrypt');
-		}
-
 		// Are we using a database?  If so, load it
 		if ($this->sess_use_database === TRUE AND $this->sess_table_name != '')
 		{
@@ -144,30 +138,9 @@ class CI_Session {
 			return FALSE;
 		}
 
-		// Decrypt the cookie data
-		if ($this->sess_encrypt_cookie == TRUE)
-		{
-			$session = $this->CI->encrypt->decode($session);
-		}
-		else
-		{
-			// encryption was not used, so we need to check the md5 hash
-			$hash	 = substr($session, strlen($session)-32); // get last 32 chars
-			$session = substr($session, 0, strlen($session)-32);
+		// Reject legacy cookies before interpreting any client data.
+		$session = $this->_decode_cookie($session);
 
-			// Does the md5 hash match?  This is to prevent manipulation of session data in userspace
-			if ($hash !==  md5($session.$this->encryption_key))
-			{
-				log_message('error', 'The session cookie data did not match what was expected. This could be a possible hacking attempt.');
-				$this->sess_destroy();
-				return FALSE;
-			}
-		}
-
-		// Unserialize the session array
-		$session = $this->_unserialize($session);
-
-		// Is the session data we unserialized an array with the correct format?
 		if ( ! is_array($session) OR ! isset($session['session_id']) OR ! isset($session['ip_address']) OR ! isset($session['user_agent']) OR ! isset($session['last_activity']))
 		{
 			$this->sess_destroy();
@@ -633,6 +606,33 @@ class CI_Session {
 
 	// --------------------------------------------------------------------
 
+	// The cookie contains a 12-byte nonce, a full 16-byte GCM tag and encrypted JSON.
+	function _encode_cookie($data)
+	{
+		$json = json_encode($data);
+		if ($json === FALSE)
+		{
+			return FALSE;
+		}
+		$nonce = random_bytes(12);
+		$key = hash_hkdf('sha256', $this->encryption_key, 32, 'codefever-session-v1');
+		$ciphertext = openssl_encrypt($json, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $nonce, $tag);
+		return $ciphertext === FALSE ? FALSE : base64_encode($nonce.$tag.$ciphertext);
+	}
+
+	function _decode_cookie($cookie)
+	{
+		$raw = is_string($cookie) ? base64_decode($cookie, TRUE) : FALSE;
+		if ($raw === FALSE || strlen($raw) <= 28)
+		{
+			return FALSE;
+		}
+		$key = hash_hkdf('sha256', $this->encryption_key, 32, 'codefever-session-v1');
+		$json = openssl_decrypt(substr($raw, 28), 'aes-256-gcm', $key, OPENSSL_RAW_DATA,
+			substr($raw, 0, 12), substr($raw, 12, 16));
+		return $json === FALSE ? FALSE : json_decode($json, TRUE);
+	}
+
 	/**
 	 * Write the session cookie
 	 *
@@ -646,17 +646,10 @@ class CI_Session {
 			$cookie_data = $this->userdata;
 		}
 
-		// Serialize the userdata for the cookie
-		$cookie_data = $this->_serialize($cookie_data);
-
-		if ($this->sess_encrypt_cookie == TRUE)
+		$cookie_data = $this->_encode_cookie($cookie_data);
+		if ($cookie_data === FALSE)
 		{
-			$cookie_data = $this->CI->encrypt->encode($cookie_data);
-		}
-		else
-		{
-			// if encryption is not used, we provide an md5 hash to prevent userside tampering
-			$cookie_data = $cookie_data.md5($cookie_data.$this->encryption_key);
+			return FALSE;
 		}
 
 		$expire = ($this->sess_expire_on_close === TRUE) ? 0 : $this->sess_expiration + time();
@@ -668,7 +661,8 @@ class CI_Session {
 					$expire,
 					$this->cookie_path,
 					$this->cookie_domain,
-					$this->cookie_secure
+					$this->cookie_secure,
+					TRUE
 				);
 	}
 
@@ -721,7 +715,7 @@ class CI_Session {
 	 */
 	function _unserialize($data)
 	{
-		$data = @unserialize(strip_slashes($data));
+		$data = @unserialize(strip_slashes($data), array('allowed_classes' => FALSE));
 
 		if (is_array($data))
 		{

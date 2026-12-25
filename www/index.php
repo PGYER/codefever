@@ -17,7 +17,14 @@ function make_constants (string $prefix, array $data) {
 	}
 }
 
-make_constants('YAML_', yaml_parse_file(dirname(dirname(__FILE__)) . '/env.yaml'));
+require_once dirname(__DIR__) . '/application/libraries/service/Utility/InstallationSecrets.php';
+$env = yaml_parse_file(dirname(__DIR__) . '/env.yaml');
+if (!is_array($env) || !\service\Utility\InstallationSecrets::valid($env)) {
+    http_response_code(503);
+    exit('Invalid installation secrets. Check env.yaml and run misc/initialize_secrets.php.');
+}
+make_constants('YAML_', $env);
+unset($env);
 make_constants('YAML_', yaml_parse_file(dirname(dirname(__FILE__)) . '/config.yaml'));
 
 /*

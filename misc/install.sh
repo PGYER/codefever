@@ -33,9 +33,11 @@ cp codefever-service-template /etc/init.d/codefever
 echo 'services installed!'
 
 cp ../config.template.yaml ../config.yaml
-cp ../env.template.yaml ../env.yaml
+[ -f ../env.yaml ] || cp ../env.template.yaml ../env.yaml
 
-chmod 0777 ../config.yaml ../env.yaml
+chmod 0777 ../config.yaml
+chgrp git ../env.yaml && chmod 0640 ../env.yaml || exit 1
+/usr/local/php/bin/php ./initialize_secrets.php || exit 1
 
 echo 'env files generated!'
 
@@ -83,7 +85,6 @@ echo -e "\n\n\n"
 echo '=== IMPORTANT NOTICE ==='
 echo '1. You shuold edit file </data/www/codefever-community/env.yaml: mysql/*> to finish mysql settings.'
 echo '2. You shuold edit file </data/www/codefever-community/env.yaml: session/*> to finish cookie settings.'
-echo '3. You shuold edit file </data/www/codefever-community/env.yaml: gateway/token> to finish git gateway security settings.'
-echo '4. You shuold edit file </data/www/codefever-community/env.yaml: totp/salt> to finish verification code security settings.'
-echo '5. Run sh ./create_db.sh after change env.yaml.'
-echo '6. Run sh ./remove_test_data.sh if you DO NOT need to run unit test.'
+echo '3. Keep the generated session.key and gateway.token private.'
+echo '4. Run bash ./create_db.sh after changing env.yaml.'
+echo '5. Run bash ./remove_test_data.sh if you DO NOT need to run unit tests.'

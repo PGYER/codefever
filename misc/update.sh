@@ -39,6 +39,21 @@ cd -
 
 echo 'Composer libraries loaded!'
 
+chgrp git ../env.yaml && chmod 0640 ../env.yaml || exit 1
+/usr/local/php/bin/php ./initialize_secrets.php || exit 1
+
+DB_HOST=`cat ../env.yaml | grep host: | awk -F: '{ print $2 }' | sed 's/^\s*//'`
+DB_PORT=`cat ../env.yaml | grep port: | awk -F: '{ print $2 }' | sed 's/^\s*//'`
+DB_USER=`cat ../env.yaml | grep username: | awk -F: '{ print $2 }' | sed 's/^\s*//'`
+DB_PASS=`cat ../env.yaml | grep password: | awk -F: '{ print $2 }' | sed 's/^\s*//'`
+DB_NAME=`cat ../env.yaml | grep db: | awk -F: '{ print $2 }' | sed 's/^\s*//'`
+
+# update db to version 20220215
+mysql -h"$DB_HOST" -P"$DB_PORT" -u"$DB_USER" -p"$DB_PASS" -D"$DB_NAME" -e"source db_update_20220215.sql";
+mysql -h"$DB_HOST" -P"$DB_PORT" -u"$DB_USER" -p"$DB_PASS" -D"$DB_NAME" < db_email_codes.sql || exit 1
+
+echo 'database updated!'
+
 service codefever start
 service php-fpm start
 service nginx start
@@ -49,17 +64,6 @@ chkconfig crond on
 chkconfig sendmail on
 
 echo 'services started!'
-
-DB_HOST=`cat ../env.yaml | grep host: | awk -F: '{ print $2 }' | sed 's/^\s*//'`
-DB_PORT=`cat ../env.yaml | grep port: | awk -F: '{ print $2 }' | sed 's/^\s*//'`
-DB_USER=`cat ../env.yaml | grep username: | awk -F: '{ print $2 }' | sed 's/^\s*//'`
-DB_PASS=`cat ../env.yaml | grep password: | awk -F: '{ print $2 }' | sed 's/^\s*//'`
-DB_NAME=`cat ../env.yaml | grep db: | awk -F: '{ print $2 }' | sed 's/^\s*//'`
-
-# update db to version 20220215
-mysql -h"$DB_HOST" -P"$DB_PORT" -u"$DB_USER" -p"$DB_PASS" -D"$DB_NAME" -e"source db_update_20220215.sql";
-
-echo 'database updated!'
 
 TARGET_CRONJOB=`crontab -u git -l 2>/dev/null | grep 'codefever_schedule.sh' | wc -l`
 if [ $TARGET_CRONJOB -eq 0 ]; then
@@ -77,5 +81,5 @@ echo -e "\n\n\n"
 
 echo '=== IMPORTANT NOTICE ==='
 echo '1. CodeFever Comminuty Upgrated.'
-echo '2. Check <./env.yaml> file, copy <totp/salt> section from <./env.template.yaml> if not exsit.'
+echo '2. Keep session.key and gateway.token private. Restart all gateways after rotation.'
 echo 'have fun!'

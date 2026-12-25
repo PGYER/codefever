@@ -32,12 +32,14 @@ class Logger {
     }
 
     static function WebRequestLog (Request $request, int $statusCode = 200, int $errorCode = 0, string $response = '') {
+        $fields = $request::parse()->parsed;
+        $sensitive = is_array($fields) && array_intersect(['password', 'code', 'emailCode'], array_keys($fields));
         return implode(PHP_EOL, [
             'Log A Request: ',
             'Time Point: From ' . $request::getRequestTime() . ' To ' . microtime(),
             'ID: ' . $request::parse()->id,
             implode(' ', [$request::parse()->method, $request::parse()->uri]),
-            implode(' ', [substr($request::parse()->content, 0, 1024), '[First KB Only]']),
+            $sensitive ? '[redacted]' : implode(' ', [substr($request::parse()->content, 0, 1024), '[First KB Only]']),
             'Response: ' . $statusCode . ' (' . $errorCode . ')',
             implode(' ', [substr($response, 0, 1024), ' [First KB Only]'])
         ]);
