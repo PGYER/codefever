@@ -1,0 +1,7 @@
+CREATE TABLE IF NOT EXISTS cc_email_codes (
+    slot CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+    digest CHAR(64) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+    hits INT UNSIGNED NOT NULL DEFAULT 0,
+    expires BIGINT UNSIGNED NOT NULL,
+    INDEX (expires)
+) ENGINE=InnoDB;

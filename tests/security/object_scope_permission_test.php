@@ -21,14 +21,14 @@ namespace {
     use service\Constant\MergeRequestStatus;
     use service\Network\Request;
     use service\Network\Response;
-    use service\Utility\TOTP;
+    use service\Utility\EmailCode;
 
     $root = dirname(__DIR__, 2);
     $fixture = sys_get_temp_dir() . '/codefever-scope-' . uniqid();
     foreach (['libraries/Avatars', 'controllers/api'] as $dir) { mkdir($fixture . '/' . $dir, 0700, TRUE); }
     file_put_contents($fixture . '/libraries/Avatars/MaterialDesign.Avatars.class.php', '<?php');
     file_put_contents($fixture . '/libraries/storage.php', '<?php');
-    file_put_contents($fixture . '/controllers/api/base.php', '<?php class Base { public $service; public $repositoryModel; public $groupModel; public $userModel; }');
+    file_put_contents($fixture . '/controllers/api/base.php', '<?php class Base { public $service; public $repositoryModel; public $groupModel; public $userModel; public $load; public $notificationModel; }');
     register_shutdown_function(function () use ($fixture) {
         $entries = new RecursiveIteratorIterator(
             new RecursiveDirectoryIterator($fixture, FilesystemIterator::SKIP_DOTS),
@@ -45,14 +45,18 @@ namespace {
     define('COMMON_STATUS_NORMAL', 1);
     define('COMMON_STATUS_DELETE', 2);
     define('GLOBAL_TRUE', 1);
-    define('TOTP_SALT', 'fixture');
+    define('NOTIFICATION_REFUSE_GROUP', 1);
+    define('NOTIFICATION_REFUSE_REPOSITORY', 2);
+    define('YAML_SESSION_KEY', bin2hex(random_bytes(32)));
+    require __DIR__ . '/email_code_fixture.php';
     require $root . '/application/libraries/service/AccessControl/AccessController.php';
     require $root . '/application/config/access_controller.php';
-    require $root . '/application/libraries/service/Utility/TOTP.php';
+    require $root . '/application/libraries/service/Utility/EmailCode.php';
     require $root . '/application/libraries/service/Git/Command.php';
     require $root . '/application/libraries/service/Constant/MergeRequestStatus.php';
     require $root . '/application/controllers/api/repository.php';
     require $root . '/application/controllers/api/user.php';
+    require $root . '/application/controllers/api/group.php';
     class CI_Model { public $db; }
     require $root . '/application/models/repository_model.php';
     require $root . '/application/models/user_model.php';
@@ -216,12 +220,16 @@ namespace {
 
     $emails = $db->tables['commit_emails'];
     $address = $emails[0]['ce_email'];
-    $validCode = TOTP::generate($address);
+    $codes = new EmailCode(new EmailCodeDatabase());
+    $property = new ReflectionProperty($user, 'emailCodes');
+    $property->setAccessible(TRUE);
+    $property->setValue($user, $codes);
+    $validCode = $codes->issue(EmailCode::COMMIT, 'caller', $address);
     check(invoke($user, 'deleteCommitEmail_post', ['id' => 'foreign-email']) === 0x0405, 'foreign email deletion denied');
     $verification = ['id' => 'foreign-email', 'email' => $address, 'code' => $validCode];
     check(invoke($user, 'validationCommitEmailCode_post', $verification) === 0x040C, 'foreign email verification denied');
     $wrongInbox = 'another-inbox@example.invalid';
-    check(invoke($user, 'validationCommitEmailCode_post', ['id' => 'own-email', 'email' => $wrongInbox, 'code' => TOTP::generate($wrongInbox)]) === 0x040C, 'valid code for a different address cannot verify the record');
+    check(invoke($user, 'validationCommitEmailCode_post', ['id' => 'own-email', 'email' => $wrongInbox, 'code' => $codes->issue(EmailCode::COMMIT, 'caller', $wrongInbox)]) === 0x040C, 'valid code for a different address cannot verify the record');
     check($db->tables['commit_emails'] === $emails, 'denied requests leave all email records unchanged');
     $verification['id'] = 'own-email';
     check(invoke($user, 'validationCommitEmailCode_post', $verification) === 200, 'own email can be verified');
@@ -231,5 +239,50 @@ namespace {
     check(invoke($user, 'validationCommitEmailCode_post', $verification) === 0x040C, 'deleted email cannot be verified');
     check($db->tables['commit_emails'][1] === $emails[1], 'foreign email unchanged');
 
-    echo "Repository and commit email scope checks passed.\n";
+    $group = (new ReflectionClass('Group'))->newInstanceWithoutConstructor();
+    $group->service = $user->service = new class {
+        public function requestGroupPermission($key, $user, $access) {
+            return $user === 'caller' && $key === 'my-group' && $access === Access::UAC_REPO_READ;
+        }
+        public function requestRepositoryPermission($key, $user, $access) {
+            return $user === 'caller' && $key === 'my-repo' && $access === Access::UAC_REPO_READ;
+        }
+    };
+    $group->groupModel = new class {
+        public $calls = 0;
+        public function listActivities(...$args) { ++$this->calls; return ['event']; }
+        public function normalizeActivities($list) { return $list; }
+    };
+    $query = ['group' => 'other', 'category' => 0, 'keyword' => 'tag', 'page' => 1, 'pagesize' => 10];
+    check(invoke($group, 'activities_get', $query) === 0x0106 && !$group->groupModel->calls, 'no unauthorized activity lookup');
+    $query['group'] = 'my-group';
+    check(invoke($group, 'activities_get', $query) === 200 && Response::$data === ['event'], 'authorized activity feed');
+
+    $user->load = new class { public function model(...$args) {} };
+    $user->notificationModel = new class {
+        public $writes = [];
+        public function setGroupOrRepoReceive(...$args) { $this->writes[] = ['on', $args]; return TRUE; }
+        public function setGroupOrRepoRefused(...$args) { $this->writes[] = ['off', $args]; return TRUE; }
+        public function listNotificationRefused($key) {
+            return [
+                ['type' => '1', 'target' => 'former-group'], ['type' => '1', 'target' => 'my-group'],
+                ['type' => '2', 'target' => 'former-repo'], ['type' => '2', 'target' => 'my-repo']
+            ];
+        }
+        public function normalizeNotificationsRefused($list) { return $list; }
+    };
+    foreach ([1 => 'my-group', 2 => 'my-repo'] as $type => $key) {
+        foreach ([TRUE, FALSE] as $open) {
+            $request = ['type' => $type, 'target' => 'other', 'open' => $open];
+            $before = $user->notificationModel->writes;
+            check(invoke($user, 'setGroupOrRepoNotification_post', $request) === 0x0106, 'unreadable target denied');
+            check($user->notificationModel->writes === $before, 'no denied notification writes');
+            $request['target'] = $key;
+            check(invoke($user, 'setGroupOrRepoNotification_post', $request) === 200, 'readable target accepted');
+            check(end($user->notificationModel->writes) === [$open ? 'on' : 'off', ['caller', $type, $key]], 'correct notification write');
+        }
+    }
+    check(invoke($user, 'notificationRefused_get', []) === 200
+        && array_column(Response::$data, 'target') === ['my-group', 'my-repo'], 'former memberships filtered');
+    echo "Repository, group, notification and commit email scope checks passed.\n";
 }

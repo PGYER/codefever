@@ -15,7 +15,7 @@ class APIAuth
     static function auth(array $authTypes)
     {
         if (in_array(self::AUTH_TYPE_GATEWAY, $authTypes)) {
-            if ((string) Request::parse()->token === (string) YAML_GATEWAY_TOKEN) {
+            if (hash_equals(YAML_GATEWAY_TOKEN, (string) Request::parse()->token)) {
                 Request::setAuthData([]);
                 return TRUE;
             }

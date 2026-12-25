@@ -364,7 +364,7 @@ $config['proxy_ips'] = '';
 */
 $config['sql_log_enabled'] = true;
 $config['sql_log_only_modify'] = true;
-$config['sql_log_ignore_tables'] = array();
+$config['sql_log_ignore_tables'] = array('cc_email_codes');
 
 
 /* End of file config.php */

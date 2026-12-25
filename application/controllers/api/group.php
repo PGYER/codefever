@@ -171,8 +171,12 @@ class Group extends Base
         $page = Request::parse()->query['page'];
         $pagesize = Request::parse()->query['pagesize'];
 
-        if (!$gKey || ($category && !in_array($category, [ACTIVITY_CATEGORY_COMMIT, ACTIVITY_CATEGORY_MERGE_REQUEST, ACTIVITY_CATEGORY_MEMBER]))) {
+        if (!is_string($gKey) || !$gKey || ($category && !in_array($category, [ACTIVITY_CATEGORY_COMMIT, ACTIVITY_CATEGORY_MERGE_REQUEST, ACTIVITY_CATEGORY_MEMBER]))) {
             Response::reject(0x0201);
+        }
+
+        if (!$this->service->requestGroupPermission($gKey, $uKey, UserAccessController::UAC_REPO_READ)) {
+            Response::reject(0x0106);
         }
 
         $activities = $this->groupModel->listActivities($gKey, $category, $keyword, $page, $pagesize);

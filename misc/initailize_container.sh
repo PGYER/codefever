@@ -17,7 +17,10 @@ if [ ! -f ./env/config.yaml ]; then
     cp ./config.template.yaml ./env/config.yaml
 fi
 
-chmod 0777 ./env/config.yaml ./env/env.yaml ./env.yaml ./config.yaml
+chgrp git ./env && chmod 0750 ./env || exit 1
+chmod 0777 ./env/config.yaml ./config.yaml
+chgrp git ./env/env.yaml ./env.yaml && chmod 0640 ./env/env.yaml ./env.yaml || exit 1
+/usr/local/php/bin/php ./misc/initialize_secrets.php || exit 1
 chmod -R 0777 ./git-storage
 
 chmod -R 0777 ./application/logs

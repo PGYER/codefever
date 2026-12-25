@@ -113,9 +113,6 @@ define('MAX_DISPLAY_FILE_SIZE', 0x200000); // 2M
 // workspace for git repository operation
 define('WORKSPACE_DIR', '/tmp/workspace');
 
-// salt for totp generator
-define('TOTP_SALT', YAML_TOTP_SALT);
-
 // default paging sessing
 define('DEFAULT_PAGE_SIZE', 20);
 define('DEFAULT_PAGE_SIZE_MAX', 100);

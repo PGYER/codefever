@@ -53,7 +53,12 @@ RUN useradd -rm git \
     && cp ./codefever-service-template /etc/init.d/codefever \
     && cp ../config.template.yaml ../config.yaml \
     && cp ../env.template.yaml ../env.yaml \
-    && chmod 0777 ../config.yaml ../env.yaml \
+    && chmod 0777 ../config.yaml \
+    && groupadd codefever-env \
+    && usermod -aG codefever-env git \
+    && usermod -aG codefever-env application \
+    && chgrp codefever-env ../env.yaml \
+    && chmod 0640 ../env.yaml \
     && mkdir ../application/logs \
     && chown -R git:git ../application/logs \
     && chmod -R 0777 ../application/logs  \

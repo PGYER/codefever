@@ -3,11 +3,12 @@
 require_once APPPATH . '/libraries/storage.php';
 require_once APPPATH . '/controllers/api/base.php';
 
+use service\AccessControl\UserAccessController;
 use service\Network\Request;
 use service\Network\Response;
 use service\Utility\Helper;
 use service\Utility\UUID;
-use service\Utility\TOTP;
+use service\Utility\EmailCode;
 use service\MessageService\Email\EmailSender;
 
 use service\Utility\GoogleAuthenticator;
@@ -21,9 +22,12 @@ use service\MessageService\Email\EmailTemplate;
 
 class User extends Base
 {
+    protected $emailCodes;
+
     public function __construct()
     {
         parent::__construct();
+        $this->emailCodes = new EmailCode($this->db);
         $this->load->model('User_model', 'userModel');
         $this->load->model('User_sshkey_model', 'userSshkeyModel');
         $this->load->model('Notification_model', 'notificationModel');
@@ -228,7 +232,7 @@ class User extends Base
         $email = $data['email'];
         $password = $data['password'];
 
-        if (!$email || !$password) {
+        if (!EmailSender::validAddress($email) || !$password) {
             Response::reject(0x0201);
         }
 
@@ -241,16 +245,12 @@ class User extends Base
             Response::reject(0x0406);
         }
 
-        $passwordCheckResult = $this->userModel->getInfoByPwd($userInfo['u_email'], $password);
+        $passwordCheckResult = $this->userModel->getInfoByPwd($userInfo['u_key'], $password);
         if (!$passwordCheckResult) {
             Response::reject(0x040C);
         }
 
-        EmailSender::send(
-            $email,
-            '【CodeFever Community】验证电子邮件地址',
-            EmailTemplate::verifyCode(TOTP::generate($email))
-        );
+        $this->sendVerification(EmailCode::CHANGE, $userInfo['u_key'], $email);
 
         Response::output([]);
     }
@@ -266,11 +266,13 @@ class User extends Base
         if (!$email || !$code || !$password) {
             Response::reject(0x0201);
         }
-        if (!preg_match('/^\w+([.-]?\w+)*@\w+([.-]?\w+)*(\.\w{2,3})+$/', $email)) {
+        if (!EmailSender::validAddress($email)) {
             Response::reject(0x0201);
         }
 
-        if (!TOTP::check($email, $code)) {
+        if (!$this->userModel->getInfoByPwd($uKey, $password)
+            || $this->userModel->getInfoByEmail($email)
+            || !$this->emailCodes->consume(EmailCode::CHANGE, $uKey, $email, $code)) {
             Response::reject(0x040C);
         }
 
@@ -292,7 +294,7 @@ class User extends Base
             Response::reject(0x0201);
         }
 
-        if (!preg_match('/^\w+([.-]?\w+)*@\w+([.-]?\w+)*(\.\w{2,3})+$/', $email)) {
+        if (!EmailSender::validAddress($email)) {
             Response::reject(0x0201);
         }
 
@@ -304,11 +306,7 @@ class User extends Base
             Response::reject(0x0405);
         }
 
-        EmailSender::send(
-            $email,
-            '【CodeFever Community】验证电子邮件地址',
-            EmailTemplate::verifyCode(TOTP::generate($email))
-        );
+        $this->sendVerification(EmailCode::COMMIT, $uKey, $email);
 
         Response::output([]);
     }
@@ -324,17 +322,28 @@ class User extends Base
             Response::reject(0x0201);
         }
 
-        if (!preg_match('/^\w+([.-]?\w+)*@\w+([.-]?\w+)*(\.\w{2,3})+$/', $email)) {
+        if (!EmailSender::validAddress($email)) {
             Response::reject(0x0201);
         }
 
-        EmailSender::send(
-            $email,
-            '【CodeFever Community】验证电子邮件地址',
-            EmailTemplate::verifyCode(TOTP::generate($email))
-        );
+        if (!$this->userModel->isCommitEmailExists($uKey, $email)) {
+            Response::reject(0x0201);
+        }
+        $this->sendVerification(EmailCode::COMMIT, $uKey, $email);
 
         Response::output([]);
+    }
+
+    private function sendVerification(string $purpose, string $user, string $email)
+    {
+        $code = $this->emailCodes->issue($purpose, $user, $email);
+        if ($code === FALSE || !EmailSender::send(
+            $email,
+            '【CodeFever Community】验证电子邮件地址',
+            EmailTemplate::verifyCode($code)
+        )) {
+            Response::reject(0x0405);
+        }
     }
 
     public function deleteCommitEmail_post()
@@ -377,12 +386,12 @@ class User extends Base
             Response::reject(0x040C);
         }
 
-        if (!TOTP::check($commitEmail['ce_email'], $code)) {
-            Response::reject(0x040C);
-        }
-
         if ((int) $commitEmail['ce_is_check'] === GLOBAL_TRUE) {
             Response::output([]);
+        }
+
+        if (!$this->emailCodes->consume(EmailCode::COMMIT, $uKey, $commitEmail['ce_email'], $code)) {
+            Response::reject(0x040C);
         }
 
         $data = [
@@ -533,6 +542,15 @@ class User extends Base
         Response::output([]);
     }
 
+    private function canReadNotificationTarget(string $uKey, int $type, string $target)
+    {
+        if ($type === NOTIFICATION_REFUSE_GROUP) {
+            return $this->service->requestGroupPermission($target, $uKey, UserAccessController::UAC_REPO_READ);
+        }
+        return $type === NOTIFICATION_REFUSE_REPOSITORY
+            && $this->service->requestRepositoryPermission($target, $uKey, UserAccessController::UAC_REPO_READ);
+    }
+
     public function notificationRefused_get()
     {
         $uKey = Request::parse()->authData['userData']['u_key'];
@@ -540,7 +558,11 @@ class User extends Base
         $notificationRefused = $this->notificationModel->listNotificationRefused($uKey);
         $notificationRefused = $this->notificationModel->normalizeNotificationsRefused($notificationRefused);
 
-        Response::output($notificationRefused);
+        // Membership can change after the preferences were saved.
+        $visible = array_filter($notificationRefused, function ($item) use ($uKey) {
+            return $this->canReadNotificationTarget($uKey, (int) $item['type'], $item['target']);
+        });
+        Response::output(array_values($visible));
     }
 
     public function setGroupOrRepoNotification_post()
@@ -556,8 +578,12 @@ class User extends Base
         if (!in_array($type, [
             NOTIFICATION_REFUSE_GROUP,
             NOTIFICATION_REFUSE_REPOSITORY
-        ]) || !$target) {
+        ], TRUE) || !is_string($target) || !$target) {
             Response::reject(0x0201);
+        }
+
+        if (!$this->canReadNotificationTarget($uKey, $type, $target)) {
+            Response::reject(0x0106);
         }
 
         if ($open) {
