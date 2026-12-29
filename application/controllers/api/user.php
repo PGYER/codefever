@@ -6,8 +6,8 @@ require_once APPPATH . '/controllers/api/base.php';
 use service\AccessControl\UserAccessController;
 use service\Network\Request;
 use service\Network\Response;
+use service\Utility\Avatar;
 use service\Utility\Helper;
-use service\Utility\UUID;
 use service\Utility\EmailCode;
 use service\MessageService\Email\EmailSender;
 
@@ -116,17 +116,16 @@ class User extends Base
         $uKey = $userInfo['u_key'];
 
         $name = $data['name'];
-        $email = $data['email'];
         $team = $data['team'];
         $role = $data['role'];
 
-        if (!$name || !$email) {
+        // Only changeEmail_post can verify and change the login address.
+        if (!$name || (array_key_exists('email', $data) && $data['email'] !== $userInfo['u_email'])) {
             Response::reject(0x0201);
         }
 
         $updateData = [];
         $updateData['u_name'] = $name;
-        $updateData['u_email'] = $email;
         $updateData['u_team'] = $team;
         $updateData['u_role'] = $role;
         $updateData['u_updated'] = date("Y-m-d H:i:s");
@@ -187,18 +186,12 @@ class User extends Base
     public function uploadAvatar_post()
     {
         $userInfo = Request::parse()->authData['userData'];
-        $data = Request::parse()->parsed;
-        $tmpName = $_FILES['avatar']['tmp_name'];
         $uKey = $userInfo['u_key'];
 
-        if (!$tmpName) {
+        $key = Avatar::store($_FILES['avatar'] ?? []);
+        if (!$key) {
             Response::reject(0x0201);
         }
-
-        $key = UUID::getKey();
-        $storage = Storage::factory('avatar');
-        $path = $storage->getPathByFileName($key);
-        $storage->moveUploadFile($tmpName, $path);
 
         $data = array('u_avatar' => $key);
         $this->db->where('u_key', $uKey);
@@ -279,7 +272,9 @@ class User extends Base
         $updateData = [
             'u_email' => $email
         ];
-        $this->userModel->updateUser($uKey, $updateData);
+        if (!$this->userModel->updateUser($uKey, $updateData)) {
+            Response::reject(0x040C);
+        }
         Response::output([]);
     }
 

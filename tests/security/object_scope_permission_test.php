@@ -52,6 +52,7 @@ namespace {
     require $root . '/application/libraries/service/AccessControl/AccessController.php';
     require $root . '/application/config/access_controller.php';
     require $root . '/application/libraries/service/Utility/EmailCode.php';
+    require $root . '/application/libraries/service/MessageService/Email/EmailSender.php';
     require $root . '/application/libraries/service/Git/Command.php';
     require $root . '/application/libraries/service/Constant/MergeRequestStatus.php';
     require $root . '/application/controllers/api/repository.php';
@@ -131,7 +132,7 @@ namespace {
 
     function invoke($controller, $method, $data) {
         Request::$request = (object) [
-            'authData' => ['userData' => ['u_key' => 'caller']],
+            'authData' => ['userData' => ['u_key' => 'caller', 'u_email' => 'old@example.org']],
             'parsed' => $data,
             'query' => $data,
         ];
@@ -224,6 +225,29 @@ namespace {
     $property = new ReflectionProperty($user, 'emailCodes');
     $property->setAccessible(TRUE);
     $property->setValue($user, $codes);
+    $user->db = $db;
+    $db->tables['users'] = [
+        ['u_key' => 'caller', 'u_email' => 'old@example.org'],
+        ['u_key' => 'other', 'u_email' => 'taken@example.org']
+    ];
+    $info = ['name' => 'Alice', 'team' => 'dev', 'role' => 'reviewer'];
+    check(invoke($user, 'updateBasicInfo_post', $info + ['email' => 'new@example.org']) === 0x0201, 'direct email change denied');
+    check(invoke($user, 'updateBasicInfo_post', $info) === 200, 'profile update without email');
+    check(invoke($user, 'updateBasicInfo_post', $info + ['email' => 'old@example.org']) === 200, 'legacy unchanged email');
+    check($db->tables['users'][0]['u_email'] === 'old@example.org', 'profile cannot write email');
+    $model = $user->userModel;
+    $user->userModel = new class($db) extends User_model {
+        public function __construct($db) { $this->db = $db; }
+        public function getInfoByPwd(string $field, string $password) { return $field === 'caller' && $password === 'correct'; }
+    };
+    $change = ['email' => 'new@example.org', 'password' => 'correct',
+        'code' => $codes->issue(EmailCode::CHANGE, 'caller', 'new@example.org')];
+    check(invoke($user, 'changeEmail_post', ['password' => 'wrong'] + $change) === 0x040C, 'password required');
+    check(invoke($user, 'changeEmail_post', ['email' => 'taken@example.org'] + $change) === 0x040C, 'existing email denied');
+    check(invoke($user, 'changeEmail_post', ['code' => 'invalid'] + $change) === 0x040C, 'code required');
+    check(invoke($user, 'changeEmail_post', $change) === 200 && $db->tables['users'][0]['u_email'] === 'new@example.org', 'verified change succeeds');
+    $user->userModel = $model;
+
     $validCode = $codes->issue(EmailCode::COMMIT, 'caller', $address);
     check(invoke($user, 'deleteCommitEmail_post', ['id' => 'foreign-email']) === 0x0405, 'foreign email deletion denied');
     $verification = ['id' => 'foreign-email', 'email' => $address, 'code' => $validCode];

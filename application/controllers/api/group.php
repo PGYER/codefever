@@ -5,8 +5,8 @@ require_once APPPATH . '/controllers/api/base.php';
 
 use service\Network\Request;
 use service\Network\Response;
+use service\Utility\Avatar;
 use service\Utility\Helper;
-use service\Utility\UUID;
 use service\AccessControl\UserAccessController;
 use service\Constant\MergeRequestStatus;
 
@@ -189,10 +189,9 @@ class Group extends Base
     {
         $userInfo = Request::parse()->authData['userData'];
         $data = Request::parse()->parsed;
-        $tmpName = $_FILES['avatar']['tmp_name'];
         $uKey = $userInfo['u_key'];
 
-        if (!$data['group'] || !$tmpName) {
+        if (!$data['group']) {
             Response::reject(0x0201);
         }
 
@@ -205,10 +204,10 @@ class Group extends Base
             Response::reject(0x0106);
         }
 
-        $key = UUID::getKey();
-        $storage = Storage::factory('avatar');
-        $path = $storage->getPathByFileName($key);
-        $storage->moveUploadFile($tmpName, $path);
+        $key = Avatar::store($_FILES['avatar'] ?? []);
+        if (!$key) {
+            Response::reject(0x0201);
+        }
 
         $groupInfo = $this->groupModel->get($data['group']);
         $this->groupModel->update($data['group'], ['g_avatar' => $key]);

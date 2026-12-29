@@ -16,7 +16,7 @@ class Storage_Disk extends Storage {
     {
         $absolutePath = $this->getAbsolutePath($path);
         $this->createDirIfNotExists(dirname($absolutePath));
-        $size = file_put_contents($absolutePath, $content);
+        return file_put_contents($absolutePath, $content, LOCK_EX) === strlen($content);
     }
 
     public function removeFile($path)

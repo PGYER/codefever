@@ -1,6 +1,6 @@
 # Standalone security regression tests
 
-Run from the repository root with Git and PHP 7.4+ including cURL, DOM, OpenSSL and PDO SQLite.
+Run from the repository root with Git and PHP 7.4+ including cURL, DOM, GD, OpenSSL and PDO SQLite.
 
 ```sh
 php tests/security/revision_command_test.php
@@ -21,6 +21,10 @@ php tests/security/object_scope_permission_test.php
 php tests/security/email_code_test.php
 php tests/security/password_reset_mail_test.php
 php tests/security/session_secret_test.php
+php tests/security/avatar_test.php
+php tests/security/gateway_account_test.php
+php tests/security/login_mfa_test.php
+php tests/security/log_privacy_test.php
 ```
 
 These tests use temporary fixtures and do not need a database server, application

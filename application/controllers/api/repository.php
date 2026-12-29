@@ -7,9 +7,9 @@ use service\Network\Request;
 use service\Network\Response;
 use service\Network\WebhookTarget;
 use service\Git\Command as GitCommand;
+use service\Utility\Avatar;
 use service\Utility\Helper;
 use service\AccessControl\UserAccessController;
-use service\Utility\UUID;
 use service\Constant\MergeRequestStatus;
 
 class Repository extends Base
@@ -247,10 +247,9 @@ class Repository extends Base
     {
         $userInfo = Request::parse()->authData['userData'];
         $data = Request::parse()->parsed;
-        $tmpName = $_FILES['avatar']['tmp_name'];
         $uKey = $userInfo['u_key'];
 
-        if (!$data['repository'] || !$tmpName) {
+        if (!$data['repository']) {
             Response::reject(0x0201);
         }
 
@@ -263,10 +262,10 @@ class Repository extends Base
             Response::reject(0x0106);
         }
 
-        $key = UUID::getKey();
-        $storage = Storage::factory('avatar');
-        $path = $storage->getPathByFileName($key);
-        $storage->moveUploadFile($tmpName, $path);
+        $key = Avatar::store($_FILES['avatar'] ?? []);
+        if (!$key) {
+            Response::reject(0x0201);
+        }
 
         $this->repositoryModel->update($data['repository'], ['r_avatar' => $key]);
         $repositoryInfo = $this->repositoryModel->get($data['repository']);
