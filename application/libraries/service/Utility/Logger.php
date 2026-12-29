@@ -18,7 +18,7 @@ class Logger {
         $path = APPPATH . '/logs/' . $subDir;
 
         if (!is_dir($path)) {
-            mkdir($path);
+            mkdir($path, 0750, TRUE);
         }
 
         return $path . '/' . date('Ymd') . '.log';
@@ -27,21 +27,22 @@ class Logger {
     static function Log(string $log = '', string $scope) {
         $path = self::getLogPath($scope);
         $log = '[' . date('Y-m-d H:i:s u') . '] : ' . $log . PHP_EOL;
-        file_put_contents($path, $log, FILE_APPEND);
-        return TRUE;
+        $mask = umask(0027);
+        try {
+            return file_put_contents($path, $log, FILE_APPEND | LOCK_EX) !== FALSE;
+        } finally {
+            umask($mask);
+        }
     }
 
     static function WebRequestLog (Request $request, int $statusCode = 200, int $errorCode = 0, string $response = '') {
-        $fields = $request::parse()->parsed;
-        $sensitive = is_array($fields) && array_intersect(['password', 'code', 'emailCode'], array_keys($fields));
+        // Bodies and query strings can contain secrets under arbitrary field names.
         return implode(PHP_EOL, [
             'Log A Request: ',
             'Time Point: From ' . $request::getRequestTime() . ' To ' . microtime(),
-            'ID: ' . $request::parse()->id,
-            implode(' ', [$request::parse()->method, $request::parse()->uri]),
-            $sensitive ? '[redacted]' : implode(' ', [substr($request::parse()->content, 0, 1024), '[First KB Only]']),
-            'Response: ' . $statusCode . ' (' . $errorCode . ')',
-            implode(' ', [substr($response, 0, 1024), ' [First KB Only]'])
+            'ID: ' . $request->id,
+            $request->method . ' ' . strtok($request->uri, '?'),
+            'Response: ' . $statusCode . ' (' . $errorCode . '), bytes: ' . strlen($response)
         ]);
     }
 

@@ -25,6 +25,7 @@ if ! mysql -h"$DB_HOST" -P"$DB_PORT" -u"$DB_USER" -p"$DB_PASS" -e "use ${DB_NAME
     bash ./create_db.sh || exit 1
 else
     mysql -h"$DB_HOST" -P"$DB_PORT" -u"$DB_USER" -p"$DB_PASS" -D"$DB_NAME" < /data/www/codefever-community/misc/db_email_codes.sql || exit 1
+    mysql -h"$DB_HOST" -P"$DB_PORT" -u"$DB_USER" -p"$DB_PASS" -D"$DB_NAME" < /data/www/codefever-community/misc/db_account_access.sql || exit 1
 fi
 
 # git-cli
@@ -36,4 +37,5 @@ chgrp codefever-env "$ENV_FILE" && chmod 0640 "$ENV_FILE" || exit 1
 php /data/www/codefever-community/misc/initialize_secrets.php || exit 1
 
 chmod -R 0777 /data/www/codefever-community/git-storage
-chmod -R 0777 /data/www/codefever-community/application/logs
+chown -R application:codefever-env /data/www/codefever-community/application/logs || exit 1
+chmod -R u=rwX,g=rX,o= /data/www/codefever-community/application/logs || exit 1

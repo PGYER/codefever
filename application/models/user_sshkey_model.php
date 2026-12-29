@@ -54,7 +54,11 @@ class User_sshkey_model extends CI_Model
         $this->db->where('sk_key', $skKey);
         $this->db->delete('ssh_keys');
 
-        $this->_modifyAuthorizedKey(['key' => $keyInfo['sk_key_data']]);
+        $this->_modifyAuthorizedKey([
+            'owner' => $keyInfo['u_key'],
+            'type' => $keyInfo['sk_key_type'],
+            'key' => $keyInfo['sk_key_data']
+        ]);
 
         return TRUE;
     }
@@ -67,7 +71,7 @@ class User_sshkey_model extends CI_Model
             $this->db->where('sk_status', COMMON_STATUS_NORMAL);
             $query = $this->db->get('ssh_keys');
             $data = $query->row_array();
-            if ($data && count($data) > 0) {
+            if ($data && $data['sk_key_data'] === $publicKey) {
                 return $data['u_key'];
             }
         }

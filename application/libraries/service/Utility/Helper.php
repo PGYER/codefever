@@ -35,8 +35,7 @@ class Helper
 
     public static function isSSHKeyData(string $key)
     {
-        return preg_match('/^[A-Za-z0-9+\/]+={0,2}$/D', $key)
-            && base64_decode($key, TRUE) !== FALSE;
+        return self::getSSHKeyType($key) !== FALSE;
     }
 
     public static function isAuthorizedKeyEntry(array $data)
@@ -44,22 +43,58 @@ class Helper
         return is_string($data['user'] ?? NULL)
             && preg_match('/^[A-Za-z0-9_]+$/D', $data['user'])
             && is_string($data['type'] ?? NULL)
-            && preg_match('/^(?:ssh|ecdsa|sk)-[A-Za-z0-9@._-]+$/D', $data['type'])
             && is_string($data['key'] ?? NULL)
-            && self::isSSHKeyData($data['key']);
+            && self::getSSHKeyType($data['key']) === $data['type'];
     }
 
-    public static function getSSHKeyType (string $sshKey)
+    // SSH wire fields are length-prefixed, including the algorithm name.
+    private static function sshField(&$bytes)
     {
-        $data = base64_decode($sshKey);
-        $maches = [];
-        preg_match("/((?:ssh|ecdsa)-[\w\d]+)/", $data, $maches);
-
-        if ($maches && $maches[1]) {
-            return $maches[1];
+        if (strlen($bytes) < 4) {
+            return FALSE;
         }
+        $size = unpack('N', substr($bytes, 0, 4))[1];
+        if (!$size || $size > strlen($bytes) - 4) {
+            return FALSE;
+        }
+        $field = substr($bytes, 4, $size);
+        $bytes = substr($bytes, 4 + $size);
+        return $field;
+    }
 
-        return 'ssh-rsa';
+    private static function positiveSSHInteger($value)
+    {
+        return $value !== FALSE && ord($value[0]) < 128
+            && ($value[0] !== "\0" || (strlen($value) > 1 && ord($value[1]) >= 128));
+    }
+
+    public static function getSSHKeyType(string $sshKey)
+    {
+        if (strlen($sshKey) > 4096) {
+            return FALSE;
+        }
+        $bytes = base64_decode($sshKey, TRUE);
+        if ($bytes === FALSE || base64_encode($bytes) !== $sshKey) {
+            return FALSE;
+        }
+        $type = self::sshField($bytes);
+        if ($type === 'ssh-ed25519') {
+            $valid = strlen(self::sshField($bytes)) === 32;
+        } elseif ($type === 'ssh-rsa') {
+            $exponent = self::sshField($bytes);
+            $modulus = self::sshField($bytes);
+            $valid = self::positiveSSHInteger($exponent) && self::positiveSSHInteger($modulus)
+                && strlen($modulus) >= 128;
+        } elseif (in_array($type, ['ecdsa-sha2-nistp256', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521'], TRUE)) {
+            $curve = self::sshField($bytes);
+            $point = self::sshField($bytes);
+            $sizes = ['nistp256' => 65, 'nistp384' => 97, 'nistp521' => 133];
+            $valid = $type === 'ecdsa-sha2-' . $curve
+                && strlen($point) === $sizes[$curve] && $point[0] === "\x04";
+        } else {
+            return FALSE;
+        }
+        return $valid && $bytes === '' ? $type : FALSE;
     }
 
     public static function getSSHKeyHash (string $sshKey)

@@ -60,8 +60,8 @@ RUN useradd -rm git \
     && chgrp codefever-env ../env.yaml \
     && chmod 0640 ../env.yaml \
     && mkdir ../application/logs \
-    && chown -R git:git ../application/logs \
-    && chmod -R 0777 ../application/logs  \
+    && chown -R application:codefever-env ../application/logs \
+    && chmod -R 0750 ../application/logs  \
     && chmod -R 0777 ../git-storage \
     && mkdir ../file-storage \
     && chown -R git:git ../file-storage \

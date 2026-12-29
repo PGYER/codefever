@@ -36,4 +36,18 @@ foreach (['user', 'type', 'key'] as $field) {
     }
 }
 check(file($fixture, FILE_IGNORE_NEW_LINES) === $lines, 'invalid requests never change authorized_keys');
+$other = $entry;
+$other['user'] = 'second_user';
+check(addAuthorizedKey($other), 'second owner fixture');
+$preserve = file($fixture)[1] . '# ' . $key . "\n";
+file_put_contents($fixture, $lines[0] . " my laptop\n" . $preserve);
+$remove = ['owner' => $entry['user'], 'type' => $entry['type'], 'key' => $key];
+$before = file_get_contents($fixture);
+foreach (['AAAA', 'ssh-rsa', substr($key, 0, -4), $key . 'AAAA', base64_encode('ssh-ed25519')] as $bad) {
+    check(!Helper::isSSHKeyData($bad), 'invalid SSH blob');
+    check(!removeAuthorizedKey(['key' => $bad] + $remove), 'invalid deletion rejected');
+}
+check(!removeAuthorizedKey(['type' => 'ssh-rsa'] + $remove), 'reject mismatched SSH type');
+check(file_get_contents($fixture) === $before, 'no change on rejected removal');
+check(removeAuthorizedKey($remove) && file_get_contents($fixture) === $preserve, 'exact key and owner, preserve comments');
 echo "SSH authorized key checks passed.\n";

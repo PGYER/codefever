@@ -23,8 +23,8 @@ chgrp git ./env/env.yaml ./env.yaml && chmod 0640 ./env/env.yaml ./env.yaml || e
 /usr/local/php/bin/php ./misc/initialize_secrets.php || exit 1
 chmod -R 0777 ./git-storage
 
-chmod -R 0777 ./application/logs
-chown -R git:git ./application/logs
+chown -R git:git ./application/logs || exit 1
+chmod -R u=rwX,g=rX,o= ./application/logs || exit 1
 
 chmod -R 0777 ./file-storage
 chown -R git:git ./file-storage

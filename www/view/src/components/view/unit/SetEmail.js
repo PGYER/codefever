@@ -33,14 +33,11 @@ class SetEmail extends React.Component {
     super(props)
     const { intl } = this.props
     this.state = {
-      email: '',
+      email: props.currentUserInfo.email || '',
       password: '',
       code: '',
       error: {},
-      showPassword: false,
       showCodeInput: false,
-      emailFocus: false,
-      passwordFocus: false,
       codeBtnDisabled: false,
       codeText: intl.formatMessage({ id: 'label.getEmailCode' })
     }
@@ -48,7 +45,7 @@ class SetEmail extends React.Component {
     this.getEmailCodeCheckInput = ValidatorGenerator.stateValidator(this, [
       {
         name: 'email',
-        passPattern: /^[a-z0-9]+([._\\-]*[a-z0-9])*@([a-z0-9]+[-a-z0-9]*[a-z0-9]+.){1,63}[a-z0-9]+$/,
+        passPattern: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
         errorMessage: intl.formatMessage(
           { id: 'message.error._S_invalid' },
           { s: intl.formatMessage({ id: 'label.email' }) }
@@ -88,7 +85,7 @@ class SetEmail extends React.Component {
     this.saveEmailCheckInput = ValidatorGenerator.stateValidator(this, [
       {
         name: 'email',
-        passPattern: /^[a-z0-9]+([._\\-]*[a-z0-9])*@([a-z0-9]+[-a-z0-9]*[a-z0-9]+.){1,63}[a-z0-9]+$/,
+        passPattern: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
         errorMessage: intl.formatMessage(
           { id: 'message.error._S_invalid' },
           { s: this.props.intl.formatMessage({ id: 'label.email' }) }
@@ -132,8 +129,8 @@ class SetEmail extends React.Component {
     ])
   }
 
-  componentDidMount () {
-    this.setState({ email: this.props.currentUserInfo.email })
+  componentWillUnmount () {
+    clearInterval(this.int)
   }
 
   getEmailCode () {
@@ -201,7 +198,8 @@ class SetEmail extends React.Component {
 
   render () {
     const { classes, intl } = this.props
-    const { email, password, code, error, showPassword, showCodeInput } = this.state
+    const { email, password, code, error, showCodeInput } = this.state
+    const showPassword = email !== (this.props.currentUserInfo.email || '')
     return (<Grid item xs={12}>
       <Grid container spacing={2}>
         <Grid item xs={12}>
@@ -215,12 +213,7 @@ class SetEmail extends React.Component {
             error={!!error.email}
             helperText={error.email}
             placeholder={intl.formatMessage({ id: 'message.error._S_empty' }, { s: intl.formatMessage({ id: 'label.email' }) })}
-            onChange={e => this.setState({ email: e.target.value })}
-            onFocus={() => this.setState({ emailFocus: true, showPassword: true })}
-            onBlur={() => setTimeout(() => {
-              this.setState({ emailFocus: false })
-              !this.state.passwordFocus && this.setState({ showPassword: false })
-            }, 150)}
+            onChange={e => this.setState({ email: e.target.value, password: '', code: '', showCodeInput: false, error: {} })}
           />
         </Grid>
         { showPassword && !showCodeInput && <React.Fragment>
@@ -234,15 +227,10 @@ class SetEmail extends React.Component {
               helperText={error.password}
               placeholder={intl.formatMessage({ id: 'message.error._S_empty' }, { s: intl.formatMessage({ id: 'label.password' }) })}
               onChange={e => this.setState({ password: e.target.value })}
-              onFocus={() => this.setState({ passwordFocus: true })}
-              onBlur={() => setTimeout(() => {
-                this.setState({ passwordFocus: false })
-                !this.state.emailFocus && this.setState({ showPassword: false })
-              }, 150)}
             />
           </Grid>
           <Grid item xs={12} md={4} lg={3} align='right'>
-            <Button variant='contained' color='primary' onClick={() => this.getEmailCode()}>{intl.formatMessage({ id: 'label.getEmailCode' })}</Button>
+            <Button variant='contained' color='primary' onClick={() => this.getEmailCode()} disabled={!password || this.state.codeBtnDisabled}>{this.state.codeText}</Button>
           </Grid>
         </React.Fragment>
         }

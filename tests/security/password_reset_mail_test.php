@@ -24,6 +24,8 @@ namespace {
     define('YAML_EMAIL_FROM', 'git@mail.sender');
     define('YAML_EMAIL_NAME', 'CodeFever');
     define('YAML_ALLOWREGISTER', TRUE);
+    define('COMMON_STATUS_NORMAL', 1);
+    require dirname(__DIR__, 2) . '/application/libraries/service/AccessControl/AccountAccess.php';
     require __DIR__ . '/email_code_fixture.php';
     require $root . '/libraries/service/Utility/EmailCode.php';
     foreach (['Driver/Mail', 'EmailSender', 'EmailTemplate'] as $file) {
@@ -50,7 +52,7 @@ namespace {
         public function getInfoByEmail($email) {
             return strtolower($email) === 'alice+alias@example.org' ? $this->get('alice') : [];
         }
-        public function get($user) { return ['u_key' => $user, 'u_email' => 'alice+alias@example.org']; }
+        public function get($user) { return ['u_key' => $user, 'u_status' => 1, 'u_auth_version' => '', 'u_email' => 'alice+alias@example.org']; }
         public function updateUser($key, $data) { $this->updated[] = $key; return TRUE; }
     }
     $_SERVER['REQUEST_METHOD'] = 'POST';

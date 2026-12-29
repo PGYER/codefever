@@ -1,6 +1,7 @@
 <?php
 require_once APPPATH . '/controllers/apiv1/base.php';
 
+use service\AccessControl\AccountAccess;
 use service\AccessControl\APIAuth;
 use service\AccessControl\UserAccessController;
 use service\Network\Request;
@@ -23,10 +24,12 @@ class Internal extends Base
         if ($data && $data['fingerprint'] && $data['publicKey']) {
             $this->load->model('User_sshkey_model', 'userSshkeyModel');
             $uKey = $this->userSshkeyModel->searchAuthKey($data['publicKey']);
-            if ($uKey && Helper::getSSHKeyType($data['publicKey'])) {
+            $this->load->model('User_model', 'userModel');
+            $type = Helper::getSSHKeyType($data['publicKey']);
+            if ($uKey && $type && AccountAccess::active($this->userModel->get($uKey))) {
                 Response::output([[
                     'userID' => $uKey,
-                    'keyType' => Helper::getSSHKeyType($data['publicKey']),
+                    'keyType' => $type,
                     'publicKey' => $data['publicKey']
                 ]]);
             } else {
@@ -43,6 +46,11 @@ class Internal extends Base
         preg_match("/([\w\d_]+)\/([\w\d_]+)\.git/", $data['repo'], $parsedRepo);
 
         if ($data && $data['userID'] && $data['repo'] && $data['action'] && $parsedRepo[0] && $parsedRepo[1]) {
+
+            $this->load->model('User_model', 'userModel');
+            if (!AccountAccess::active($this->userModel->get($data['userID']))) {
+                Response::reject(0x0106);
+            }
 
             // search group
             $this->load->model('Group_model', 'groupModel');
@@ -88,7 +96,9 @@ class Internal extends Base
             // check email and password
             $this->load->model('user_model', 'userModel');
             $result = $this->userModel->getInfoByEmail($data['user']);
-            if ($result && md5(md5($data['pass'])) == $result['u_password']) {
+            // Git HTTP only supports passwords. MFA accounts must use SSH.
+            if (AccountAccess::active($result) && empty($result['u_2fa'])
+                && hash_equals($result['u_password'], md5(md5($data['pass'])))) {
                 $data['userID'] = $result['u_key'];
 
                 // check group and repository
