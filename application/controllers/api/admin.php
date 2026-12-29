@@ -54,7 +54,11 @@ class Admin extends Base
             Response::reject(0x0201);
         }
 
-        $result = $this->userModel->updateUser($uKey, ['u_status' => $status === COMMON_STATUS_NORMAL ? COMMON_STATUS_NORMAL : COMMON_STATUS_DELETE]);
+        $changes = ['u_status' => COMMON_STATUS_NORMAL];
+        if ($status !== COMMON_STATUS_NORMAL) {
+            $changes = ['u_status' => COMMON_STATUS_DELETE, 'u_auth_version' => bin2hex(random_bytes(16))];
+        }
+        $result = $this->userModel->updateUser($uKey, $changes);
         if (!$result) {
             Response::reject(0x0405);
         }

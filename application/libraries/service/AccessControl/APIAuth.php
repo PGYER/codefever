@@ -30,13 +30,13 @@ class APIAuth
             }
             self::$CI = &get_instance();
             $userData = self::$CI->session->userdata;
-            $uKey = $userData['userInfo']['u_key'];
+            $uKey = $userData['userInfo']['u_key'] ?? NULL;
 
             if ($uKey) {
                 self::$CI->load->model('User_model', 'userModel');
                 $userInfo = self::$CI->userModel->get($uKey);
 
-                if ($userInfo) {
+                if (AccountAccess::matches($userInfo, $userData['userInfo'])) {
                     Request::setAuthData(['userData' => $userInfo]);
                     return TRUE;
                 }

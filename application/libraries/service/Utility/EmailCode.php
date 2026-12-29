@@ -1,6 +1,8 @@
 <?php
 namespace service\Utility;
 
+require_once __DIR__ . '/AttemptLimiter.php';
+
 class EmailCode
 {
     const RESET = 'reset';
@@ -8,39 +10,24 @@ class EmailCode
     const COMMIT = 'commit';
     const LIFETIME = 300;
 
+    private $limiter;
     private $db;
     private $table;
 
     public function __construct($db)
     {
+        $this->limiter = new AttemptLimiter($db);
         $this->db = $db;
         $this->table = '`' . $db->dbprefix('email_codes') . '`';
-    }
-
-    // Claim one attempt with a conditional update. Concurrent requests cannot
-    // exceed the limit, and sending a replacement never resets the check budget.
-    private function take(string $scope, int $limit, int $seconds)
-    {
-        $slot = hash('sha256', $scope);
-        $now = time();
-        if (!$this->db->query("INSERT IGNORE INTO {$this->table} (slot, expires) VALUES (?, 0)", [$slot])) {
-            return FALSE;
-        }
-        return $this->db->query(
-            "UPDATE {$this->table} SET hits = CASE WHEN expires <= ? THEN 1 ELSE hits + 1 END,
-             expires = CASE WHEN expires <= ? THEN ? ELSE expires END
-             WHERE slot = ? AND (expires <= ? OR hits < ?)",
-            [$now, $now, $now + $seconds, $slot, $now, $limit]
-        ) && $this->db->affected_rows() === 1;
     }
 
     private function allowed(string $action, string $purpose, string $user, string $email)
     {
         $ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
         $window = $action === 'send' ? 900 : self::LIFETIME;
-        return $this->take("$action:ip:$ip", 30, $window)
-            && $this->take("$action:$purpose:user:$user", 5, $window)
-            && $this->take("$action:$purpose:email:" . strtolower($email), 5, $window);
+        return $this->limiter->take("$action:ip:$ip", 30, $window)
+            && $this->limiter->take("$action:$purpose:user:$user", 5, $window)
+            && $this->limiter->take("$action:$purpose:email:" . strtolower($email), 5, $window);
     }
 
     private function slot(string $purpose, string $user, string $email)
@@ -56,7 +43,7 @@ class EmailCode
     public function issue(string $purpose, string $user, string $email)
     {
         if (!$this->allowed('send', $purpose, $user, $email)
-            || !$this->take("cooldown:$purpose:" . strtolower($email), 1, 60)) {
+            || !$this->limiter->take("cooldown:$purpose:" . strtolower($email), 1, 60)) {
             return FALSE;
         }
 
@@ -66,9 +53,6 @@ class EmailCode
             "REPLACE INTO {$this->table} (slot, digest, expires) VALUES (?, ?, ?)",
             [$slot, $this->digest($slot, $code), time() + self::LIFETIME]
         );
-        if (random_int(1, 20) === 1) {
-            $this->db->query("DELETE FROM {$this->table} WHERE expires <= ? LIMIT 500", [time()]);
-        }
         return $saved ? $code : FALSE;
     }
 

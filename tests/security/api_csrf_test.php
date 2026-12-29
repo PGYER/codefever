@@ -12,14 +12,18 @@ namespace service\Network {
 namespace {
     use service\AccessControl\APIAuth;
     use service\Network\Request;
+    define('COMMON_STATUS_NORMAL', 1);
+    require dirname(__DIR__, 2) . '/application/libraries/service/AccessControl/AccountAccess.php';
     require dirname(__DIR__, 2) . '/application/libraries/service/AccessControl/APIAuth.php';
     define('YAML_GATEWAY_TOKEN', 'gateway-token');
     $ci = (object) [
-        'session' => (object) ['userdata' => ['userInfo' => ['u_key' => 'victim']]],
+        'session' => (object) ['userdata' => ['userInfo' => ['u_key' => 'victim', 'u_auth_version' => 'initial']]],
         'load' => new class { public function model(...$args) {} },
         'userModel' => new class {
             public $calls = 0;
-            public function get($key) { $this->calls++; return ['u_key' => $key, 'u_admin' => 1]; }
+            public $status = 1;
+            public $version = 'initial';
+            public function get($key) { $this->calls++; return ['u_key' => $key, 'u_admin' => 1, 'u_status' => $this->status, 'u_auth_version' => $this->version]; }
         }
     ];
     function &get_instance() { global $ci; return $ci; }
@@ -48,6 +52,13 @@ namespace {
     foreach (['GET', 'HEAD', 'OPTIONS'] as $method) {
         $_SERVER = ['REQUEST_METHOD' => $method];
         check(APIAuth::auth([APIAuth::AUTH_TYPE_WEB_USER]), 'safe method ' . $method);
+    }
+    foreach ([[2, 'initial'], [1, 'rotated']] as [$status, $version]) {
+        $ci->userModel->status = $status;
+        $ci->userModel->version = $version;
+        Request::$data = NULL;
+        try { APIAuth::auth([APIAuth::AUTH_TYPE_WEB_USER]); throw new Exception('stale session accepted'); }
+        catch (RuntimeException $e) { check(Request::$data === NULL, 'disabled or re-enabled account rejects old session'); }
     }
     $_SERVER = ['REQUEST_METHOD' => 'POST'];
     check(APIAuth::auth([APIAuth::AUTH_TYPE_GATEWAY]), 'gateway token authentication remains independent of browser header');

@@ -1,5 +1,7 @@
 <?php
 
+use service\AccessControl\AccountAccess;
+
 require_once APPPATH . '/libraries/api_controller.php';
 
 class Base extends API_Controller
@@ -35,7 +37,8 @@ class Base extends API_Controller
 
     protected function getLoggedUserInfo()
     {
-        $uKey = $this->session->userdata('userInfo')['u_key'];
+        $identity = $this->session->userdata('userInfo');
+        $uKey = $identity['u_key'] ?? NULL;
         if (!$uKey) {
             return FALSE;
         }
@@ -43,7 +46,7 @@ class Base extends API_Controller
         $this->load->model('User_model', 'userModel');
         $info = $this->userModel->get($uKey);
 
-        if (!$info) {
+        if (!AccountAccess::matches($info, $identity)) {
             return FALSE;
         }
 

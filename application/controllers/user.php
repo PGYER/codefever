@@ -3,6 +3,8 @@
 require_once APPPATH . '/controllers/base.php';
 require_once APPPATH . '/libraries/Captcha.php';
 
+use service\AccessControl\AccountAccess;
+use service\Utility\AttemptLimiter;
 use service\Utility\UUID;
 use service\Utility\Helper;
 use service\Utility\EmailCode;
@@ -45,22 +47,32 @@ class User extends Base
                 return $this->_ajax_message(3, lang('user_js_account_not_exist'));
             }
 
-            // check email password to login
-            $userInfo = $this->userModel->getInfoByPwd($email, $password);
-
-            if (!$userInfo || !$userInfo['u_key']) {
+            $limiter = new AttemptLimiter($this->db);
+            $ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
+            if (!AccountAccess::active($result)
+                || !$limiter->take("login:ip:$ip", 60, 300)
+                || !$limiter->take('login:user:' . $result['u_key'], 10, 300)) {
                 return $this->_ajax_message(4, lang('user_js_login_fail'));
             }
 
-            // 2fa
+            // check email password to login
+            $userInfo = $this->userModel->getInfoByPwd($email, $password);
+
+            if (!AccountAccess::active($userInfo) || $userInfo['u_key'] !== $result['u_key']) {
+                return $this->_ajax_message(4, lang('user_js_login_fail'));
+            }
+
+            $this->session_delete('mfa');
             if ($userInfo['u_2fa']) {
-                $key = UUID::getKey();
-                $this->session_set($key, $userInfo['u_key'], 600);
+                $key = bin2hex(random_bytes(16));
+                $this->session_set('mfa', json_encode([
+                    'key' => $key, 'identity' => AccountAccess::identity($userInfo)
+                ]), 180);
                 return $this->_ajax_message(100, lang('user_js_login_fail'), ['key' => $key]);
             }
 
             // login success
-            $this->session->set_userdata('userInfo', array('u_key' => $userInfo['u_key']));
+            $this->session->set_userdata('userInfo', AccountAccess::identity($userInfo));
 
             return $this->_ajax_message(0, lang('user_js_login_success'), ['redirect' => '/repositories']);
         } else {
@@ -90,27 +102,38 @@ class User extends Base
             $key = trim($this->input->post('key'));
             $code = trim($this->input->post('code'));
 
-            $uKey = preg_match('/\A[0-9a-f]{32}\z/', $key) ? $this->session_get($key) : FALSE;
-            if (!$uKey) {
+            $pending = json_decode($this->session_get('mfa'), TRUE);
+            if (!$pending || !hash_equals($pending['key'], $key)) {
                 return $this->_ajax_message(100, lang('user_js_2fa_retrieval_link_expired'), ['redirect' => '/user/login']);
             }
 
+            $identity = $pending['identity'];
+            $uKey = $identity['u_key'];
             $userInfo = $this->userModel->get($uKey);
-            if (!$userInfo) {
+            $limiter = new AttemptLimiter($this->db);
+            $ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
+            if (!AccountAccess::matches($userInfo, $identity) || empty($userInfo['u_2fa'])
+                || !$limiter->take("mfa:ip:$ip", 30, 300)
+                || !$limiter->take("mfa:user:$uKey", 5, 300)
+                || !$limiter->take("mfa:challenge:$key", 5, 180)) {
+                $this->session_delete('mfa');
                 return $this->_ajax_message(100, lang('user_js_2fa_retrieval_link_expired'), ['redirect' => '/user/login']);
             }
 
-            if ($userInfo['u_2fa']) {
-                $otpGenerator = new GoogleAuthenticator();
-                if ($otpGenerator->verifyCode($userInfo['u_2fa'], $code, 5)) {
-                     // login success
-                    $this->session_delete($key);
-
-                    $this->session->set_userdata('userInfo', array('u_key' => $userInfo['u_key']));
-                    return $this->_ajax_message(0, lang('user_js_login_success'), ['redirect' => '/repositories']);
+            if (preg_match('/\A[0-9]{6}\z/', $code)) {
+                $otp = new GoogleAuthenticator();
+                $now = intdiv(time(), 30);
+                foreach ([$now, $now - 1, $now + 1] as $slice) {
+                    if ($otp->verifyCode($userInfo['u_2fa'], $code, 0, $slice)) {
+                        // Claim this time step across all sessions before granting access.
+                        if (!$limiter->take("mfa:used:$uKey:$slice", 1, 120)) {
+                            break;
+                        }
+                        $this->session_delete('mfa');
+                        $this->session->set_userdata('userInfo', $identity);
+                        return $this->_ajax_message(0, lang('user_js_login_success'), ['redirect' => '/repositories']);
+                    }
                 }
-            } else {
-                return $this->_ajax_message(100, lang('user_js_2fa_retrieval_link_expired'), ['redirect' => '/user/login']);
             }
             return $this->_ajax_message(1, lang('user_js_2fa_verify_fail'));
         } else {
@@ -168,6 +191,7 @@ class User extends Base
             }
 
             $insertData['u_key'] = UUID::getKey();
+            $insertData['u_auth_version'] = bin2hex(random_bytes(16));
             $insertData['u_password'] = md5(md5($password));
             $insertData['u_name'] = Helper::generateUserName($insertData['u_key']);
 
@@ -181,7 +205,7 @@ class User extends Base
             }
 
             // login success
-            $this->session->set_userdata('userInfo', array('u_key' => $uKey));
+            $this->session->set_userdata('userInfo', AccountAccess::identity($insertData));
 
             return $this->_ajax_message(0, lang('user_js_register_success'), ['redirect' => '/repositories']);
         } else {
@@ -211,14 +235,15 @@ class User extends Base
             if ($mode === 'reset') {
                 $key = trim($this->input->post('key'));
 
-                $uKey = preg_match('/\A[0-9a-f]{32}\z/', $key) ? $this->session_get('reset:' . $key) : FALSE;
+                $grant = preg_match('/\A[0-9a-f]{32}\z/', $key) ? json_decode($this->session_get('reset:' . $key), TRUE) : NULL;
+                $uKey = $grant['u_key'] ?? NULL;
 
                 if (!$uKey) {
                     return $this->_ajax_message(100, lang('user_js_password_retrieval_link_expired'), ['redirect' => '/user/resetPassword']);
                 }
 
                 $userInfo = $this->userModel->get($uKey);
-                if (!$userInfo) {
+                if (!AccountAccess::matches($userInfo, $grant)) {
                     return $this->_ajax_message(100, lang('user_js_password_retrieval_link_expired'), ['redirect' => '/user/resetPassword']);
                 }
 
@@ -253,14 +278,14 @@ class User extends Base
 
                 $userInfo = $this->userModel->getInfoByEmail($email);
 
-                if (!$userInfo || !$this->emailCodes->consume(
+                if (!AccountAccess::active($userInfo) || !$this->emailCodes->consume(
                     EmailCode::RESET, $userInfo['u_key'], $userInfo['u_email'], $emailCode
                 )) {
                     return $this->_ajax_message(8, lang('user_js_code_verify_error'));
                 }
 
                 $key = bin2hex(random_bytes(16));
-                $this->session_set('reset:' . $key, $userInfo['u_key'], 600);
+                $this->session_set('reset:' . $key, json_encode(AccountAccess::identity($userInfo)), 600);
 
                 return $this->_ajax_message(0, lang('user_js_login_success'), ['redirect' => '/user/resetPassword?mode=reset&key=' . $key]);
             }
@@ -294,7 +319,7 @@ class User extends Base
 
         // Use the stored address even when the database matches a different spelling.
         $userInfo = $this->userModel->getInfoByEmail($email);
-        if ($userInfo && EmailSender::validAddress($userInfo['u_email'])) {
+        if (AccountAccess::active($userInfo) && EmailSender::validAddress($userInfo['u_email'])) {
             $code = $this->emailCodes->issue(EmailCode::RESET, $userInfo['u_key'], $userInfo['u_email']);
             if ($code !== FALSE) {
                 EmailSender::send(
@@ -310,6 +335,7 @@ class User extends Base
 
     public function logout()
     {
+        $this->session_delete('mfa');
         $this->session->unset_userdata('userInfo');
         header('Location:/user/login');
     }

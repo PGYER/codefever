@@ -42,7 +42,8 @@ chgrp git ../env.yaml && chmod 0640 ../env.yaml || exit 1
 echo 'env files generated!'
 
 mkdir ../application/logs
-chown -R git:git ../application/logs
+chown -R git:git ../application/logs || exit 1
+chmod -R u=rwX,g=rX,o= ../application/logs || exit 1
 
 chmod -R 0777 ../git-storage
 
