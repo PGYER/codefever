@@ -12,6 +12,7 @@ import Typography from '@material-ui/core/Typography'
 import TextField from '@material-ui/core/TextField'
 import Button from '@material-ui/core/Button'
 import CircularProgress from '@material-ui/core/CircularProgress'
+import SetEmail from 'APPSRC/components/view/unit/SetEmail'
 import AvatarUploader from 'APPSRC/components/unit/AvatarUploader'
 import UserData from 'APPSRC/data_providers/UserData'
 import Constants from 'APPSRC/config/Constants'
@@ -82,7 +83,6 @@ class UserSettingGeneral extends React.Component {
     const { currentUserInfo } = this.props
     this.state = {
       name: currentUserInfo.name || '',
-      email: currentUserInfo.email || '',
       team: currentUserInfo.team || '',
       role: currentUserInfo.role || '',
       oldPassword: '',
@@ -111,22 +111,6 @@ class UserSettingGeneral extends React.Component {
         errorMessage: this.props.intl.formatMessage(
           { id: 'message.error.within_N1_to_N2_characters' },
           { n1: 2, n2: 50 }
-        )
-      },
-      {
-        name: 'email',
-        passPattern: /^.+$/,
-        errorMessage: this.props.intl.formatMessage(
-          { id: 'message.error._S_empty' },
-          { s: this.props.intl.formatMessage({ id: 'label.email' }) }
-        )
-      },
-      {
-        name: 'email',
-        passPattern: /^\w+([.-]?\w+)*@\w+([.-]?\w+)*(\.\w{2,3})+$/,
-        errorMessage: this.props.intl.formatMessage(
-          { id: 'message.error._S_invalid' },
-          { s: this.props.intl.formatMessage({ id: 'label.email' }) }
         )
       },
       {
@@ -243,13 +227,11 @@ class UserSettingGeneral extends React.Component {
 
   shouldComponentUpdate (nextProps, nextState) {
     if (this.props.currentUserInfo.name !== nextProps.currentUserInfo.name ||
-        this.props.currentUserInfo.email !== nextProps.currentUserInfo.email ||
         this.props.currentUserInfo.team !== nextProps.currentUserInfo.team ||
         this.props.currentUserInfo.role !== nextProps.currentUserInfo.role
     ) {
       this.setState({
         name: nextProps.currentUserInfo.name || '',
-        email: nextProps.currentUserInfo.email || '',
         team: nextProps.currentUserInfo.team || '',
         role: nextProps.currentUserInfo.role || ''
       })
@@ -272,12 +254,13 @@ class UserSettingGeneral extends React.Component {
     }
   }
 
-  updateUserInfo () {
+  updateUserInfo (done) {
     UserData.getUserInfo()
       .then(NetworkHelper.withEventdispatcher(this.props.dispatchEvent)(NetworkHelper.getJSONData))
       .then((data) => {
         if (!data.code) {
           this.props.dispatchEvent({ type: 'data.currentUserInfo.update', data: data.data })
+          if (done) done()
           if (!data.data.mfaEnabled) {
             this.prepareMFADeviceSetup()
           }
@@ -292,7 +275,6 @@ class UserSettingGeneral extends React.Component {
 
     UserData.updateBasicInfo({
       name: this.state.name,
-      email: this.state.email,
       team: this.state.team,
       role: this.state.role
     }).then(NetworkHelper.withEventdispatcher(this.props.dispatchEvent)(NetworkHelper.getJSONData))
@@ -438,24 +420,6 @@ class UserSettingGeneral extends React.Component {
                 />
             </Grid>
             <Grid item xs={10} className={classes.title}>
-              <Typography variant='body1' component='div' className={classes.fold}>{ intl.formatMessage({ id: 'label.email' }) }</Typography>
-            </Grid>
-            <Grid item xs={10}>
-              <TextField
-                  fullWidth
-                  variant='outlined'
-                  placeholder={intl.formatMessage({ id: 'message.error._S_empty' }, { s: intl.formatMessage({ id: 'label.email' }) })}
-                  value={this.state.email}
-                  error={!!this.state.error.email}
-                  helperText={this.state.error.email}
-                  onChange={(e) => {
-                    const email = e.target.value
-                    const error = {}
-                    this.setState({ email, error })
-                  }}
-                />
-            </Grid>
-            <Grid item xs={10} className={classes.title}>
               <Typography variant='body1' component='div' className={classes.fold}>{ intl.formatMessage({ id: 'label.team' }) }</Typography>
             </Grid>
             <Grid item xs={10}>
@@ -494,6 +458,9 @@ class UserSettingGeneral extends React.Component {
 
             <Grid item xs={10} className={classes.mainMarginTop}>
               <Button variant='contained' color='primary' disabled={this.state.pending} onClick={() => this.updateBasicInfo()}>{intl.formatMessage({ id: 'label.save' })}</Button>
+            </Grid>
+            <Grid item xs={10} className={classes.mainMarginTop}>
+              <SetEmail key={currentUserInfo.email} currentUserInfo={currentUserInfo} update={this.updateUserInfo} />
             </Grid>
           </Grid>
           <Grid item xs={12} sm={7}>
