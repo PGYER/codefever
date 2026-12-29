@@ -98,27 +98,9 @@ function createProcess()
 
     if (isset($data['user'])) {
         addAuthorizedKey($data);
-    } else if (isset($data['key'])) {
-        removeAuthorizedKey($data['key']);
+    } else if (isset($data['owner'], $data['type'], $data['key'])) {
+        removeAuthorizedKey($data);
     }
 
     exit(0);
-}
-
-function removeAuthorizedKey(string $key)
-{
-    if (!$key) {
-        return FALSE;
-    }
-
-    $keys = explode("\n", file_get_contents(AUTHORIZE_KEYS_FILE));
-
-    $final = [];
-    foreach ($keys as $item) {
-        if (strpos($item, $key) === FALSE) {
-            array_push($final, $item);
-        }
-    }
-
-    file_put_contents(AUTHORIZE_KEYS_FILE, implode("\n", $final));
 }
